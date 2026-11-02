@@ -4,14 +4,58 @@
 
 {% block content %}
     <h1>Участия в покупках</h1>
-    <p>Всего участий: {{ participations|length }}</p>
+    <p>Участий на этой странице: {{ participations|length }}</p>
+
+    <form method="get" class="row g-2 align-items-end mb-4">
+        <div class="col-md-3">
+            <label for="purchase" class="form-label">Покупка</label>
+            <select id="purchase" name="purchase" class="form-select">
+                <option value="">Все покупки</option>
+                {% for purchase in purchases %}
+                <option value="{{ purchase.pk }}" {% if selected_purchase == purchase.pk|stringformat:"s" %}selected{% endif %}>{{ purchase.product }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label for="user" class="form-label">Пользователь</label>
+            <select id="user" name="user" class="form-select">
+                <option value="">Все пользователи</option>
+                {% for user in users %}
+                <option value="{{ user.pk }}" {% if selected_user == user.pk|stringformat:"s" %}selected{% endif %}>{{ user.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label for="status" class="form-label">Статус</label>
+            <select id="status" name="status" class="form-select">
+                <option value="all" {% if status == "all" %}selected{% endif %}>Все</option>
+                <option value="active" {% if status == "active" %}selected{% endif %}>Активные</option>
+                <option value="cancelled" {% if status == "cancelled" %}selected{% endif %}>Отменённые</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label for="sort" class="form-label">Сортировка</label>
+            <select id="sort" name="sort" class="form-select">
+                <option value="id" {% if sort == "id" %}selected{% endif %}>По номеру</option>
+                <option value="purchase" {% if sort == "purchase" %}selected{% endif %}>По покупке</option>
+                <option value="user" {% if sort == "user" %}selected{% endif %}>По пользователю</option>
+                <option value="status" {% if sort == "status" %}selected{% endif %}>По статусу</option>
+            </select>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Показать</button>
+            <a href="{% url 'participations:list' %}" class="btn btn-outline-secondary">Сбросить</a>
+        </div>
+    </form>
+
+    {% if error %}<p class="text-danger">{{ error }}</p>{% endif %}
 
     <ul class="list-group">
         {% for participation in participations %}
             <li class="list-group-item d-flex justify-content-between">
                 <a href="{% url 'participations:detail' participation.id %}">
-                    {{ participation.user_name }} —
-                    {{ participation.product }}
+                    {{ participation.user.name }} —
+                    {{ participation.purchase.product }}
                 </a>
                 {% include "participations/includes/participation_status.html" %}
             </li>
@@ -19,4 +63,23 @@
             <li class="list-group-item">Участия не найдены.</li>
         {% endfor %}
     </ul>
+
+    {% if page_obj.paginator.num_pages > 1 %}
+    <nav aria-label="Навигация по страницам">
+        <ul class="pagination justify-content-center">
+            {% if page_obj.has_previous %}
+            <li class="page-item"><a class="page-link" href="{% querystring page=page_obj.previous_page_number %}">Назад</a></li>
+            {% endif %}
+            {% for page_number in page_obj.paginator.page_range %}
+            <li class="page-item {% if page_number == page_obj.number %}active{% endif %}">
+                {% if page_number == page_obj.number %}<span class="page-link">{{ page_number }}</span>
+                {% else %}<a class="page-link" href="{% querystring page=page_number %}">{{ page_number }}</a>{% endif %}
+            </li>
+            {% endfor %}
+            {% if page_obj.has_next %}
+            <li class="page-item"><a class="page-link" href="{% querystring page=page_obj.next_page_number %}">Далее</a></li>
+            {% endif %}
+        </ul>
+    </nav>
+    {% endif %}
 {% endblock %}
