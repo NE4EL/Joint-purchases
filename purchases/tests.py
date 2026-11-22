@@ -320,3 +320,17 @@ class ORMTests(TestCase):
                     "import_legacy", source=path, stdout=io.StringIO(),
                 )
             self.assertEqual(Participation.objects.count(), 1)
+            Participation.objects.all().delete()
+            Purchase.objects.all().delete()
+            User.objects.all().delete()
+            conn = sqlite3.connect(path)
+            conn.execute("UPDATE participations SET user_id = 999")
+            conn.commit()
+            conn.close()
+            with self.assertRaises(CommandError):
+                call_command(
+                    "import_legacy", source=path, stdout=io.StringIO(),
+                )
+            self.assertEqual(User.objects.count(), 0)
+            self.assertEqual(Purchase.objects.count(), 0)
+            self.assertEqual(Participation.objects.count(), 0)
