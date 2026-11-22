@@ -28,10 +28,11 @@ def purchases(request):
     })
 
 
-def purchase_detail(request, purchase_id):
+def purchase_detail(request, purchase_id=None, slug=None):
     """Карточка с активными связанными участиями без N+1."""
     purchase = get_object_or_404(
-        Purchase.objects.with_participants(), pk=purchase_id,
+        Purchase.objects.with_participants(),
+        **({"slug": slug} if slug is not None else {"pk": purchase_id}),
     )
     members = purchase.participations.active().select_related("user")
     return render(request, "purchases/purchase_detail.html", {

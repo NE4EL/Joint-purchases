@@ -41,7 +41,7 @@
                             Участников: до {{ purchase.max_participants }}
                         </p>
                         <a
-                            href="{% url 'purchases:detail' purchase.id %}"
+                            href="{{ purchase.get_absolute_url }}"
                             class="btn btn-primary"
                         >
                             Подробнее

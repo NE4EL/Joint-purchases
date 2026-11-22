@@ -55,7 +55,9 @@ class ORMTests(TestCase):
     def test_availability_ignores_cancelled(self):
         """Проверить availability ignores cancelled."""
         self.assertNotIn(self.purchase, Purchase.objects.available())
-        Participation.objects.filter(pk=self.item.pk).update(is_cancelled=True)
+        Participation.objects.filter(pk=self.item.pk).update(
+            status=Participation.Status.CANCELLED,
+        )
         self.assertIn(self.purchase, Purchase.objects.available())
         self.assertEqual(Participation.objects.active().count(), 0)
         self.assertEqual(Participation.objects.cancelled().count(), 1)
@@ -204,3 +206,117 @@ class ORMTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["available"], 0)
         self.assertIsNone(response.context["prices"]["minimum"])
+
+    def test_completed_releases_slot(self):
+        """Завершённое участие сохраняется, но не занимает место."""
+        self.item.status = Participation.Status.COMPLETED
+        self.item.save()
+        self.assertIn(self.purchase, Purchase.objects.available())
+        self.assertEqual(Participation.objects.cancelled().count(), 0)
+        self.assertEqual(Participation.objects.count(), 1)
+
+    def test_admin_model_validation_capacity(self):
+        """Форма админки не допускает превышения лимита."""
+        extra = Participation(purchase=self.purchase, user=self.user)
+        with self.assertRaises(ValidationError):
+            extra.full_clean()
+
+    def test_slug_and_generated_field(self):
+        """Адрес латинский и стабилен, признак вычисляется базой."""
+        self.assertTrue(self.purchase.slug.startswith("kofe-"))
+        slug = self.purchase.slug
+        self.purchase.product = "Новое имя"
+        self.purchase.max_participants = 10
+        self.purchase.save()
+        self.purchase.refresh_from_db()
+        self.assertTrue(self.purchase.is_large)
+        self.assertEqual(self.purchase.slug, slug)
+        self.assertEqual(self.client.get(
+            self.purchase.get_absolute_url(),
+        ).status_code, 200)
+        self.assertEqual(self.client.get(
+            f"/purchases/{self.purchase.pk}/",
+        ).status_code, 200)
+        self.purchase.max_participants = 2
+        self.purchase.save()
+        self.purchase.refresh_from_db()
+        self.assertFalse(self.purchase.is_large)
+
+    def test_admin_permissions_search_and_actions(self):
+        """Админка проверяет доступ, поиск, readonly и массовую отмену."""
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+
+        auth_user = get_user_model()
+        self.assertEqual(self.client.get("/admin/").status_code, 302)
+        staff = auth_user.objects.create_user(
+            username="viewer", password="test-only-password", is_staff=True,
+        )
+        staff.user_permissions.add(Permission.objects.get(
+            codename="view_purchase",
+        ))
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(
+            "/admin/purchases/purchase/",
+        ).status_code, 200)
+        self.assertEqual(self.client.get(
+            "/admin/purchases/purchase/add/",
+        ).status_code, 403)
+        root = auth_user.objects.create_superuser(
+            username="root", password="test-only-password",
+        )
+        self.client.force_login(root)
+        response = self.client.get(
+            "/admin/participations/participation/", {"q": "anna@example"},
+        )
+        self.assertContains(response, "Кофе")
+        response = self.client.get(
+            f"/admin/purchases/purchase/{self.purchase.pk}/change/",
+        )
+        self.assertContains(response, "Анна")
+        self.client.post("/admin/participations/participation/", {
+            "action": "cancel_selected", "_selected_action": [self.item.pk],
+        })
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, Participation.Status.CANCELLED)
+
+    def test_import_is_atomic_and_refuses_overwrite(self):
+        """Импорт сохраняет ID, отмены, связи и не затирает ORM-данные."""
+        import io
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from django.core.management import call_command, CommandError
+
+        with self.assertRaises(CommandError):
+            call_command("import_legacy", stdout=io.StringIO())
+        Participation.objects.all().delete()
+        Purchase.objects.all().delete()
+        User.objects.all().delete()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.sqlite"
+            conn = sqlite3.connect(path)
+            conn.executescript('''
+                CREATE TABLE users (id INTEGER, name TEXT, email TEXT);
+                CREATE TABLE purchases (id INTEGER, product TEXT, price REAL,
+                    min_participants INTEGER, max_participants INTEGER);
+                CREATE TABLE participations (id INTEGER, purchase_id INTEGER,
+                    user_id INTEGER, is_cancelled INTEGER);
+                INSERT INTO users VALUES (7, 'Тест', 'test@example.com');
+                INSERT INTO purchases VALUES (8, 'Кофе', 10.01, 1, 2);
+                INSERT INTO participations VALUES (9, 8, 7, 1);
+            ''')
+            conn.close()
+            call_command(
+                "import_legacy", source=path, stdout=io.StringIO(),
+            )
+            item = Participation.objects.get(pk=9)
+            self.assertEqual(item.user_id, 7)
+            self.assertEqual(item.purchase_id, 8)
+            self.assertEqual(item.status, Participation.Status.CANCELLED)
+            self.assertEqual(item.purchase.price, Decimal("10.01"))
+            with self.assertRaises(CommandError):
+                call_command(
+                    "import_legacy", source=path, stdout=io.StringIO(),
+                )
+            self.assertEqual(Participation.objects.count(), 1)

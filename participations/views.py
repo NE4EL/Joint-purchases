@@ -17,6 +17,8 @@ def participations(request):
         items = items.active()
     elif status == "cancelled":
         items = items.cancelled()
+    elif status == "completed":
+        items = items.filter(status=Participation.Status.COMPLETED)
     purchase_id = request.GET.get("purchase", "")
     if purchase_id.isdecimal() and len(purchase_id) < 19:
         items = items.filter(purchase_id=int(purchase_id))
@@ -58,15 +60,15 @@ def statistics(request):
         "prices": Purchase.objects.aggregate(
             minimum=Min("price"), average=Avg("price"), maximum=Max("price"),
         ),
-        "statuses": Participation.objects.values("is_cancelled").annotate(
+        "statuses": Participation.objects.values("status").annotate(
             total=Count("pk"),
-        ).order_by("is_cancelled"),
+        ).order_by("status"),
         "reached": purchases.filter(
             participants_count__gte=F("min_participants"),
         ).count(),
         "empty": purchases.filter(participants_count=0).count(),
         "available": Purchase.objects.available().count(),
         "active_users": User.objects.filter(
-            participations__is_cancelled=False,
+            participations__status="active",
         ).distinct().count(),
     })

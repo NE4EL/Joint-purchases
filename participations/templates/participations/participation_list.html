@@ -12,6 +12,7 @@
             <option value="">Все статусы</option>
             <option value="active" {% if status == 'active' %}selected{% endif %}>Активные</option>
             <option value="cancelled" {% if status == 'cancelled' %}selected{% endif %}>Отменённые</option>
+            <option value="completed" {% if status == 'completed' %}selected{% endif %}>Завершённые</option>
         </select></div>
         <div class="col-auto"><select class="form-select" name="purchase" aria-label="Покупка">
             <option value="">Все покупки</option>

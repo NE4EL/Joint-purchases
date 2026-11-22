@@ -1,5 +1,6 @@
 """Связи участников с покупками и повторно используемые выборки."""
 
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -8,11 +9,11 @@ class ParticipationQuerySet(models.QuerySet):
 
     def active(self):
         """Выбрать активные участия."""
-        return self.filter(is_cancelled=False)
+        return self.filter(status="active")
 
     def cancelled(self):
         """Выбрать отменённые участия."""
-        return self.exclude(is_cancelled=False)
+        return self.exclude(status__in=("active", "completed"))
 
     def with_related(self):
         """Загрузить покупку и пользователя одним запросом."""
@@ -30,7 +31,17 @@ class Participation(models.Model):
         "homepage.User", on_delete=models.PROTECT,
         related_name="participations", verbose_name="Участник",
     )
-    is_cancelled = models.BooleanField("Отменено", default=False)
+
+    class Status(models.TextChoices):
+        """Состояние участия, сохраняемое без удаления записи."""
+
+        ACTIVE = "active", "Активно"
+        CANCELLED = "cancelled", "Отменено"
+        COMPLETED = "completed", "Завершено"
+
+    status = models.CharField(
+        "Статус", max_length=12, choices=Status.choices, default=Status.ACTIVE,
+    )
     objects = ParticipationQuerySet.as_manager()
 
     class Meta:
@@ -53,3 +64,18 @@ class Participation(models.Model):
     def user_name(self):
         """Имя пользователя для шаблонов."""
         return self.user.name
+
+    def clean(self):
+        """Не допускать нового активного участия в заполненной покупке."""
+        super().clean()
+        if self.status == self.Status.ACTIVE and self.purchase_id:
+            occupied = self.purchase.participations.active().exclude(
+                pk=self.pk,
+            ).count()
+            if occupied >= self.purchase.max_participants:
+                raise ValidationError({"purchase": "В покупке нет мест."})
+
+    @property
+    def is_cancelled(self):
+        """Совместимость чтения статуса в старых шаблонах."""
+        return self.status == self.Status.CANCELLED

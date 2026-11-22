@@ -9,7 +9,7 @@
     <p>Покупок с местами: {{ available }}. Набран минимум: {{ reached }}. Без активных участников: {{ empty }}. Активных пользователей: {{ active_users }}.</p>
     <p>Цена: минимум {{ prices.minimum|default_if_none:"—" }}, средняя {{ prices.average|floatformat:2|default:"—" }}, максимум {{ prices.maximum|default_if_none:"—" }} руб.</p>
     <h2 class="h4">Статусы участий</h2>
-    <ul>{% for item in statuses %}<li>{% if item.is_cancelled %}Отменённые{% else %}Активные{% endif %}: {{ item.total }}</li>{% empty %}<li>Участий нет.</li>{% endfor %}</ul>
+    <ul>{% for item in statuses %}<li>{% if item.status == "cancelled" %}Отменённые{% elif item.status == "completed" %}Завершённые{% else %}Активные{% endif %}: {{ item.total }}</li>{% empty %}<li>Участий нет.</li>{% endfor %}</ul>
     <table class="table table-striped">
         <thead>
             <tr>

@@ -5,8 +5,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from homepage.models import User
 from participations.models import Participation
@@ -55,12 +56,19 @@ class Command(BaseCommand):
                     for row in data[table]:
                         if model is Purchase:
                             row["price"] = Decimal(str(row["price"]))
+                        if model is Participation:
+                            row["status"] = (
+                                "cancelled" if row.pop("is_cancelled")
+                                else "active"
+                            )
                         obj = model(**row)
                         obj.full_clean()
                         obj.save(force_insert=True)
                     self.stdout.write(f"{table}: {len(data[table])}")
-        except (sqlite3.Error, ValueError) as exc:
-            raise CommandError(f"Ошибка чтения исходной базы: {exc}") from exc
+        except (
+            sqlite3.Error, ValueError, ValidationError, DatabaseError,
+        ) as exc:
+            raise CommandError(f"Ошибка переноса данных: {exc}") from exc
         self.stdout.write(
             self.style.SUCCESS("Перенос завершён без потери ID."),
         )

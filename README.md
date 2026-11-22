@@ -339,7 +339,7 @@ Django), `purchases.Purchase`, `participations.Participation`. Связи уча
 4. Свободные места: `items.filter(free_slots__gt=0)`.
 5. Бюджет и порядок цен: `Purchase.objects.filter(price__lte=limit).order_by(...)`.
 6. Активные участия: `items.active()`.
-7. Отменённые участия: `items.cancelled()` (исключение через exclude).
+7. Отменённые участия: `items.cancelled()` (исключение active/completed через exclude).
 8. Участия покупки: `items.filter(purchase_id=...)`.
 9. Поиск по трём связанным полям через Q в `participations.views`.
 10. Список участий: `Participation.objects.with_related()` (select_related).
@@ -348,7 +348,7 @@ Django), `purchases.Purchase`, `participations.Participation`. Связи уча
 13. Выбор покупки в фильтре: `Purchase.objects.values('id', 'product')`.
 14. Статистика покупок: `purchases.order_by('-participants_count', 'pk')`.
 15. Диапазон цен: `Purchase.objects.aggregate(Min/Avg/Max)`.
-16. Статусы: `Participation.objects.values(...).annotate(total=Count('pk'))`.
+16. Статусы: `Participation.objects.values('status').annotate(total=Count('pk'))`.
 17. Набран минимум: `purchases.filter(participants_count__gte=F(...)).count()`.
 18. Нет активных участий: `purchases.filter(participants_count=0).count()`.
 19. Доступные покупки: `Purchase.objects.available().count()`.
@@ -359,3 +359,65 @@ Django), `purchases.Purchase`, `participations.Participation`. Связи уча
 `select_related` получает покупку и пользователя одним JOIN. Для цены исключены
 NaN, Infinity, отрицательные и чрезмерные значения. Два набора тестов запускаются
 отдельно: pytest проверяет прежнюю консольную версию, manage.py test — сайт и ORM.
+
+## ПР10. Django Admin и развитие ORM
+
+Создайте личную учётную запись администратора:
+
+```bash
+.venv/bin/python manage.py createsuperuser
+.venv/bin/python manage.py runserver
+```
+
+Вход: `http://127.0.0.1:8000/admin/`. Пароли в репозитории не хранятся.
+Учётные записи входа Django и участники платформы `homepage.User` — разные
+сущности. У staff-пользователя должны быть соответствующие разрешения моделей.
+
+В Admin зарегистрированы все три модели: поиск по товару/имени/email,
+фильтры по статусу, покупке и масштабу закупки, сортировка, страницы по 10
+записей, просмотр ID/slug/вычисляемого признака только для чтения. Цена
+редактируется прямо в списке покупок. В карточках покупки и пользователя
+показана история участий; её редактирование открывается отдельной ссылкой.
+Массовые действия отменяют/завершают только активные участия. PROTECT запрещает
+удалять покупку или пользователя со связанной историей. Формы проверяют
+вместимость: нельзя добавить активное участие сверх лимита или уменьшить
+лимит ниже количества действующих участий.
+
+У `Participation` три состояния TextChoices: `active`, `cancelled`, `completed`.
+Миграции 0002–0004 сначала добавляют status, переносят is_cancelled, затем
+удаляют старый столбец. История сохраняется. Место занимает только `active`.
+`active()`, `cancelled()`, `with_related()` возвращают цепочки QuerySet.
+`Purchase.with_participants()` считает только active и через F вычисляет места;
+`available()` фильтрует свободные покупки. Отдельный тест проверяет перенос
+отменённых записей на исторических моделях миграций.
+
+`Purchase.is_large` — GeneratedField: БД вычисляет `max_participants >= 10`.
+`slug` заполняется миграцией для существующих записей, автоматически создаётся
+для новых (транслитерация русского алфавита + уникальный суффикс) и не меняется
+при переименовании. Канонический URL возвращает `get_absolute_url()`; числовой
+маршрут ПР7 сохранён. Контекстный процессор выводит название сайта и число
+покупок в подвале; его дополнительный COUNT учитывается при анализе SQL.
+
+Django Debug Toolbar включается только явно для локальной отладки:
+
+```bash
+DJANGO_DEBUG_TOOLBAR=1 .venv/bin/python manage.py runserver
+```
+
+Откройте `/participations/`, раскройте панель SQL. `INTERNAL_IPS` ограничены
+loopback-адресами. Тесты обычно выполняются без Toolbar. Для изолированной
+демонстрационной базы можно передать `DJANGO_DB_PATH=/tmp/demo.sqlite3`.
+На 11 участиях тест измеряет 23 запроса без select_related (1 + 2N) и 1 с ним.
+Результат проверяется фактическим чтением имён и товаров, а не только печатью
+QuerySet. Панель покажет также COUNT для пагинации, список покупок фильтра и
+COUNT контекстного процессора; это отдельные необходимые запросы страницы.
+
+Справка по использованным API:
+- https://docs.djangoproject.com/en/5.2/ref/models/querysets/
+- https://docs.djangoproject.com/en/5.2/ref/contrib/admin/
+- https://django-debug-toolbar.readthedocs.io/en/stable/configuration.html
+
+В отчётах `ready/ПР9_Отчёт.pdf` и `ready/ПР10_Отчёт.pdf` зафиксированы
+выполненные изменения, проверки и контрольные точки Git. Статус прохождения
+уроков в личном кабинете Яндекс Практикума указывается только после
+подтверждения студентом: проверка кода проекта не подтверждает сдачу уроков.
