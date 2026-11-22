@@ -1,89 +1,72 @@
-"""View-функции раздела участий в покупках (данные из SQLite)."""
+"""Выборки, связи, статистика и пагинация средствами Django ORM."""
 
-import sqlite3
+from django.core.paginator import Paginator
+from django.db.models import Avg, Count, F, Max, Min, Q
+from django.shortcuts import get_object_or_404, render
 
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
+from homepage.models import User
+from purchases.models import Purchase
+from .models import Participation
 
-from db.database import get_connection
+
+def participations(request):
+    """Фильтрация, поиск по связанным полям и безопасная сортировка."""
+    items = Participation.objects.with_related()
+    status = request.GET.get("status", "")
+    if status == "active":
+        items = items.active()
+    elif status == "cancelled":
+        items = items.cancelled()
+    purchase_id = request.GET.get("purchase", "")
+    if purchase_id.isdecimal() and len(purchase_id) < 19:
+        items = items.filter(purchase_id=int(purchase_id))
+    query = request.GET.get("q", "").strip()
+    if query:
+        items = items.filter(
+            Q(purchase__product__icontains=query)
+            | Q(user__name__icontains=query)
+            | Q(user__email__icontains=query),
+        )
+    ordering = {"id": ("pk",), "-id": ("-pk",),
+                "product": ("purchase__product", "user__name", "pk"),
+                "user": ("user__name", "pk")}
+    sort = request.GET.get("sort", "id")
+    items = items.order_by(*ordering.get(sort, ordering["id"]))
+    page = Paginator(items, 10).get_page(request.GET.get("page"))
+    return render(request, "participations/participation_list.html", {
+        "participations": page, "page_obj": page, "query": query,
+        "status": status, "sort": sort,
+        "purchase_options": Purchase.objects.values("id", "product"),
+    })
 
 
-def participations(request: HttpRequest) -> HttpResponse:
-    """Список участий со связанными товаром и пользователем (JOIN)."""
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    participation_list = conn.execute(
-        """
-        SELECT
-            participations.id,
-            participations.is_cancelled,
-            purchases.product,
-            users.name AS user_name
-        FROM participations
-        JOIN purchases ON participations.purchase_id = purchases.id
-        JOIN users ON participations.user_id = users.id
-        ORDER BY participations.id
-        """,
-    ).fetchall()
-    conn.close()
-    return render(
-        request,
-        "participations/participation_list.html",
-        {"participations": participation_list},
+def participation_detail(request, participation_id):
+    """Отсутствующее участие возвращает HTTP 404."""
+    item = get_object_or_404(
+        Participation.objects.with_related(), pk=participation_id,
     )
+    return render(request, "participations/participation_detail.html", {
+        "participation": item,
+    })
 
 
-def participation_detail(
-    request: HttpRequest,
-    participation_id: int,
-) -> HttpResponse:
-    """Отдельное участие (JOIN, значение передаётся параметром)."""
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    participation = conn.execute(
-        """
-        SELECT
-            participations.id,
-            participations.is_cancelled,
-            purchases.product,
-            users.name AS user_name
-        FROM participations
-        JOIN purchases ON participations.purchase_id = purchases.id
-        JOIN users ON participations.user_id = users.id
-        WHERE participations.id = ?
-        """,
-        [participation_id],
-    ).fetchone()
-    conn.close()
-    return render(
-        request,
-        "participations/participation_detail.html",
-        {"participation": participation},
-        status=404 if participation is None else 200,
-    )
-
-
-def statistics(request: HttpRequest) -> HttpResponse:
-    """Статистика: число активных участников по каждой покупке."""
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    stats = conn.execute(
-        """
-        SELECT
-            purchases.product,
-            purchases.min_participants,
-            COUNT(participations.id) AS participants_count
-        FROM purchases
-        LEFT JOIN participations
-            ON purchases.id = participations.purchase_id
-            AND participations.is_cancelled = 0
-        GROUP BY purchases.id, purchases.product
-        ORDER BY participants_count DESC
-        """,
-    ).fetchall()
-    conn.close()
-    return render(
-        request,
-        "participations/statistics.html",
-        {"statistics": stats},
-    )
+def statistics(request):
+    """Нулевые покупки, статусы, цены, набор минимума и активность людей."""
+    purchases = Purchase.objects.with_participants()
+    return render(request, "participations/statistics.html", {
+        "statistics": purchases.order_by("-participants_count", "pk"),
+        "prices": Purchase.objects.aggregate(
+            minimum=Min("price"), average=Avg("price"), maximum=Max("price"),
+        ),
+        "statuses": Participation.objects.values("is_cancelled").annotate(
+            total=Count("pk"),
+        ).order_by("is_cancelled"),
+        "reached": purchases.filter(
+            participants_count__gte=F("min_participants"),
+        ).count(),
+        "empty": purchases.filter(participants_count=0).count(),
+        "available": Purchase.objects.available().count(),
+        "active_users": User.objects.filter(
+            participations__is_cancelled=False,
+        ).distinct().count(),
+    })

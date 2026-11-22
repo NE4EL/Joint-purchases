@@ -26,7 +26,8 @@
         </div>
     </form>
 
-    {% if max_price %}
+    {% if error %}<p class="alert alert-danger">{{ error }}</p>{% endif %}
+    {% if max_price and not error %}
         <h2 class="h5">Покупки не дороже {{ max_price }} руб.</h2>
         <div class="purchase-list">
             {% for purchase in purchases %}

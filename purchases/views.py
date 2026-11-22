@@ -1,144 +1,78 @@
-"""View-функции раздела совместных покупок (данные из SQLite)."""
+"""Страницы закупок: только Django ORM, без прямых SQL-запросов."""
 
-import sqlite3
+from decimal import Decimal, InvalidOperation
 
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import redirect, render
+from django.core.paginator import Paginator
+from django.db import DatabaseError, transaction
+from django.shortcuts import get_object_or_404, redirect, render
 
-from db.database import get_connection
+from .forms import PurchaseForm
+from .models import Purchase
 
 
-def purchases(request: HttpRequest) -> HttpResponse:
-    """Страница со списком совместных покупок из базы данных."""
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    purchase_list = conn.execute(
-        """
-        SELECT
-            id,
-            product,
-            price,
-            min_participants,
-            max_participants
-        FROM purchases
-        ORDER BY product
-        """,
-    ).fetchall()
-    conn.close()
-    return render(
-        request,
-        "purchases/purchase_list.html",
-        {"purchases": purchase_list},
+def purchases(request):
+    """Каталог, поиск товара и наличие свободных мест."""
+    items = Purchase.objects.all().with_participants()
+    query = request.GET.get("q", "").strip()
+    if query:
+        items = items.filter(product__icontains=query)
+    if request.GET.get("available") == "1":
+        items = items.filter(free_slots__gt=0)
+    ordering = {"name": ("product", "pk"), "price": ("price", "pk"),
+                "-price": ("-price", "pk")}
+    sort = request.GET.get("sort", "name")
+    items = items.order_by(*ordering.get(sort, ordering["name"]))
+    page = Paginator(items, 10).get_page(request.GET.get("page"))
+    return render(request, "purchases/purchase_list.html", {
+        "purchases": page, "page_obj": page, "query": query, "sort": sort,
+    })
+
+
+def purchase_detail(request, purchase_id):
+    """Карточка с активными связанными участиями без N+1."""
+    purchase = get_object_or_404(
+        Purchase.objects.with_participants(), pk=purchase_id,
     )
+    members = purchase.participations.active().select_related("user")
+    return render(request, "purchases/purchase_detail.html", {
+        "purchase": purchase, "members": members,
+    })
 
 
-def purchase_detail(
-    request: HttpRequest,
-    purchase_id: int,
-) -> HttpResponse:
-    """Страница отдельной покупки (значение передаётся параметром)."""
-    conn = get_connection()
-    conn.row_factory = sqlite3.Row
-    purchase = conn.execute(
-        """
-        SELECT
-            id,
-            product,
-            price,
-            min_participants,
-            max_participants
-        FROM purchases
-        WHERE id = ?
-        """,
-        [purchase_id],
-    ).fetchone()
-    conn.close()
-    return render(
-        request,
-        "purchases/purchase_detail.html",
-        {"purchase": purchase},
-        status=404 if purchase is None else 200,
-    )
-
-
-def search(request: HttpRequest) -> HttpResponse:
-    """Подбор покупок в пределах заданного бюджета (параметр цены)."""
-    max_price = request.GET.get("max_price")
-    purchase_list = []
-    if max_price:
-        try:
-            limit = float(max_price)
-        except ValueError:
-            limit = None
-        if limit is not None:
-            conn = get_connection()
-            conn.row_factory = sqlite3.Row
-            purchase_list = conn.execute(
-                """
-                SELECT
-                    id,
-                    product,
-                    price,
-                    max_participants
-                FROM purchases
-                WHERE price <= ?
-                ORDER BY price
-                """,
-                [limit],
-            ).fetchall()
-            conn.close()
-    return render(
-        request,
-        "purchases/purchase_search.html",
-        {"purchases": purchase_list, "max_price": max_price},
-    )
-
-
-def _validate_purchase(form: dict) -> tuple:
-    """Проверить данные формы покупки, вернуть (значения, ошибка)."""
-    product = form.get("product", "").strip()
-    if not product:
-        return None, "Укажите название товара."
-    try:
-        price = float(form.get("price", ""))
-        min_participants = int(form.get("min_participants", ""))
-        max_participants = int(form.get("max_participants", ""))
-    except ValueError:
-        return None, "Цена и число участников должны быть числами."
-    if price <= 0:
-        return None, "Цена должна быть больше нуля."
-    if min_participants < 1 or max_participants < 1:
-        return None, "Число участников должно быть не меньше 1."
-    if min_participants > max_participants:
-        return None, "Минимум участников не может превышать максимум."
-    values = (product, price, min_participants, max_participants)
-    return values, None
-
-
-def add_purchase(request: HttpRequest) -> HttpResponse:
-    """Страница добавления новой совместной покупки (форма + INSERT)."""
+def search(request):
+    """Бюджет проверяется до передачи в запрос, включая NaN и Infinity."""
+    raw = request.GET.get("max_price", "")
+    items = Purchase.objects.none()
     error = None
-    if request.method == "POST":
-        values, error = _validate_purchase(request.POST)
-        if values is not None:
-            conn = get_connection()
-            conn.execute(
-                """
-                INSERT INTO purchases (
-                    product,
-                    price,
-                    min_participants,
-                    max_participants
-                )
-                VALUES (?, ?, ?, ?)
-                """,
-                values,
+    if raw:
+        try:
+            limit = Decimal(raw)
+            if not limit.is_finite() or limit < 0 or limit > 9999999999:
+                raise ValueError
+            items = Purchase.objects.filter(price__lte=limit).order_by(
+                "price", "product", "pk",
             )
-            conn.commit()
-            conn.close()
+        except (InvalidOperation, ValueError):
+            error = "Введите конечную неотрицательную цену до 9 999 999 999."
+    return render(request, "purchases/purchase_search.html", {
+        "purchases": items, "max_price": raw, "error": error,
+    })
+
+
+def add_purchase(request):
+    """Существующая форма добавления сохраняет проверенную модель ORM."""
+    form = PurchaseForm(request.POST or None)
+    error = None
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                form.save()
             return redirect("purchases:list")
-    return render(
-        request,
-        "purchases/purchase_add.html",
-        {"error": error, "form": request.POST},
-    )
+        except DatabaseError:
+            error = "Не удалось сохранить покупку. Повторите попытку позже."
+    elif request.method == "POST":
+        error = " ".join(str(e) for errors in form.errors.values()
+                         for e in errors)
+    return render(request, "purchases/purchase_add.html", {
+        "error": error, "form": request.POST,
+    })

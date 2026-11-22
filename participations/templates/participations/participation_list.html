@@ -4,8 +4,27 @@
 
 {% block content %}
     <h1>Участия в покупках</h1>
-    <p>Всего участий: {{ participations|length }}</p>
+    <p>Всего участий: {{ page_obj.paginator.count }}</p>
 
+    <form method="get" class="row g-2 mb-3">
+        <div class="col"><input class="form-control" name="q" value="{{ query }}" placeholder="Товар, имя или email" aria-label="Поиск"></div>
+        <div class="col-auto"><select class="form-select" name="status" aria-label="Статус">
+            <option value="">Все статусы</option>
+            <option value="active" {% if status == 'active' %}selected{% endif %}>Активные</option>
+            <option value="cancelled" {% if status == 'cancelled' %}selected{% endif %}>Отменённые</option>
+        </select></div>
+        <div class="col-auto"><select class="form-select" name="purchase" aria-label="Покупка">
+            <option value="">Все покупки</option>
+            {% for item in purchase_options %}<option value="{{ item.id }}" {% if request.GET.purchase == item.id|stringformat:'s' %}selected{% endif %}>{{ item.product }}</option>{% endfor %}
+        </select></div>
+        <div class="col-auto"><select class="form-select" name="sort" aria-label="Сортировка">
+            <option value="id" {% if sort == 'id' %}selected{% endif %}>Сначала ранние</option>
+            <option value="-id" {% if sort == '-id' %}selected{% endif %}>Сначала новые</option>
+            <option value="product" {% if sort == 'product' %}selected{% endif %}>По товару</option>
+            <option value="user" {% if sort == 'user' %}selected{% endif %}>По участнику</option>
+        </select></div>
+        <div class="col-auto"><button class="btn btn-primary">Применить</button></div>
+    </form>
     <ul class="list-group">
         {% for participation in participations %}
             <li class="list-group-item d-flex justify-content-between">
@@ -19,4 +38,5 @@
             <li class="list-group-item">Участия не найдены.</li>
         {% endfor %}
     </ul>
+    {% include "includes/pagination.html" %}
 {% endblock %}

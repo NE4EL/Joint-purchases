@@ -4,7 +4,7 @@
 
 {% block content %}
     <h1>Совместные покупки</h1>
-    <p>Всего покупок: {{ purchases|length }}</p>
+    <p>Всего покупок: {{ page_obj.paginator.count }}</p>
 
     <a href="{% url 'purchases:add' %}" class="btn btn-primary mb-3">
         Добавить покупку
@@ -13,6 +13,16 @@
         Подобрать по бюджету
     </a>
 
+    <form method="get" class="row g-2 mb-3">
+        <div class="col"><input class="form-control" name="q" value="{{ query }}" placeholder="Название товара" aria-label="Название товара"></div>
+        <div class="col-auto"><select class="form-select" name="sort" aria-label="Сортировка">
+            <option value="name" {% if sort == 'name' %}selected{% endif %}>Название</option>
+            <option value="price" {% if sort == 'price' %}selected{% endif %}>Сначала дешевле</option>
+            <option value="-price" {% if sort == '-price' %}selected{% endif %}>Сначала дороже</option>
+        </select></div>
+        <div class="col-auto"><label><input type="checkbox" name="available" value="1" {% if request.GET.available == '1' %}checked{% endif %}> Есть места</label></div>
+        <div class="col-auto"><button class="btn btn-primary">Применить</button></div>
+    </form>
     <div class="purchase-list">
         {% for purchase in purchases %}
             {% include "purchases/includes/purchase_card.html" %}
@@ -20,4 +30,5 @@
             <p>Покупки не найдены.</p>
         {% endfor %}
     </div>
+    {% include "includes/pagination.html" %}
 {% endblock %}

@@ -285,3 +285,77 @@ flake8
 
 Модели Django ORM в текущей версии проекта не реализованы: база данных
 работает напрямую через SQL и модуль `sqlite3`.
+
+## ПР9. Переход сайта на Django ORM
+
+Сайт использует управляемые таблицы Django в `db.sqlite3`. Исходная база
+`data/joint_purchases.sqlite`, SQL-скрипты ПР7 и консольная JSON-версия сохранены.
+Модели: `homepage.User` (участник платформы, отдельно от учётных записей
+Django), `purchases.Purchase`, `participations.Participation`. Связи участия
+с покупкой и пользователем — ForeignKey с PROTECT, чтобы не терять историю.
+Для цены применяется DecimalField, лимиты и положительная цена проверяются
+формой и ограничениями БД.
+
+Запуск из корня проекта (явный `python -m` также работает после переноса venv):
+
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py import_legacy
+.venv/bin/python manage.py runserver
+```
+
+`import_legacy` читает исходную базу только для чтения, проверяет записи,
+сохраняет ID и связи в одной транзакции. Повторный импорт в непустые таблицы
+запрещён: команда не перезаписывает изменения на сайте. Можно передать
+`--source путь/к/исходной.sqlite`. Если базы ПР7 нет, её можно создать прежней
+командой `python -m db.import_json` (она относится только к старому SQL-слою).
+В репозиторий не добавляется `db.sqlite3`.
+
+Проверка и выгрузка данных:
+
+```bash
+.venv/bin/python manage.py check
+.venv/bin/python manage.py makemigrations --check --dry-run
+.venv/bin/python manage.py showmigrations
+.venv/bin/python manage.py test -v 2
+.venv/bin/python -m pytest -v
+.venv/bin/python -m flake8 . --extend-exclude=venv
+.venv/bin/python manage.py dumpdata homepage purchases participations --indent 2 --output /tmp/joint-purchases-orm.json
+```
+
+Каталог `/purchases/` поддерживает поиск, сортировку и фильтр свободных мест;
+`/purchases/add/` сохраняет ModelForm; `/purchases/search/` подбирает по бюджету.
+На `/participations/` доступны статус, покупка, поиск по товару/имени/email,
+сортировка и страницы по 10 записей. Переходы страниц сохраняют GET-параметры.
+`/participations/statistics/` показывает нулевые покупки, активность, цены и статусы.
+
+Реальные ORM-выражения в представлениях и менеджерах (каждая строка — отдельная
+содержательная выборка, а не подсчёт вызовов в одной цепочке):
+
+1. Каталог: `Purchase.objects.all().with_participants()`.
+2. Карточка: `get_object_or_404(Purchase.objects.with_participants(), pk=...)`.
+3. Поиск товара: `items.filter(product__icontains=query)`.
+4. Свободные места: `items.filter(free_slots__gt=0)`.
+5. Бюджет и порядок цен: `Purchase.objects.filter(price__lte=limit).order_by(...)`.
+6. Активные участия: `items.active()`.
+7. Отменённые участия: `items.cancelled()` (исключение через exclude).
+8. Участия покупки: `items.filter(purchase_id=...)`.
+9. Поиск по трём связанным полям через Q в `participations.views`.
+10. Список участий: `Participation.objects.with_related()` (select_related).
+11. Карточка участия: `get_object_or_404(Participation.objects.with_related(), ...)`.
+12. Участники карточки: `purchase.participations.active().select_related('user')`.
+13. Выбор покупки в фильтре: `Purchase.objects.values('id', 'product')`.
+14. Статистика покупок: `purchases.order_by('-participants_count', 'pk')`.
+15. Диапазон цен: `Purchase.objects.aggregate(Min/Avg/Max)`.
+16. Статусы: `Participation.objects.values(...).annotate(total=Count('pk'))`.
+17. Набран минимум: `purchases.filter(participants_count__gte=F(...)).count()`.
+18. Нет активных участий: `purchases.filter(participants_count=0).count()`.
+19. Доступные покупки: `Purchase.objects.available().count()`.
+20. Активные пользователи: `User.objects.filter(participations__...).distinct().count()`.
+21. Paginator выдаёт ограниченную выборку; сортировка только по белому списку.
+
+В фильтре участий несколько условий применяются совместно. QuerySet ленивый;
+`select_related` получает покупку и пользователя одним JOIN. Для цены исключены
+NaN, Infinity, отрицательные и чрезмерные значения. Два набора тестов запускаются
+отдельно: pytest проверяет прежнюю консольную версию, manage.py test — сайт и ORM.

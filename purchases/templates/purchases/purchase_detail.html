@@ -29,6 +29,9 @@
                 </p>
             </div>
         </div>
+        <h2 class="h4 mt-3">Активные участники ({{ purchase.participants_count }})</h2>
+        <p>Свободных мест: {{ purchase.free_slots }}</p>
+        <ul>{% for member in members %}<li>{{ member.user.name }}</li>{% empty %}<li>Участников пока нет.</li>{% endfor %}</ul>
     {% else %}
         <h1 class="text-danger">Покупка не найдена</h1>
         <p>Покупка с указанным идентификатором отсутствует.</p>
