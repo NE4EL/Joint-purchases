@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{% if participation %}Редактирование участия{% else %}Новое участие{% endif %}{% endblock %}
+{% block content %}
+    <h1>{% if participation %}Редактировать участие №{{ participation.pk }}{% else %}Добавить участие{% endif %}</h1>
+    {% if participation %}<p>Статус: {{ participation.get_status_display }}. При редактировании он сохраняется.</p>{% endif %}
+    <form method="post" style="max-width: 600px;" novalidate>
+        {% csrf_token %}
+        {% include "includes/form_fields.html" %}
+        <button class="btn btn-primary" type="submit">Сохранить</button>
+        <a class="btn btn-outline-secondary" href="{% url 'participations:list' %}">Отмена</a>
+    </form>
+{% endblock %}

@@ -1,12 +1,11 @@
 """Страницы закупок: только Django ORM, без прямых SQL-запросов."""
 
-from decimal import Decimal, InvalidOperation
-
+from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 
-from .forms import PurchaseForm
+from .forms import BudgetForm, PurchaseForm
 from .models import Purchase
 
 
@@ -41,39 +40,49 @@ def purchase_detail(request, purchase_id=None, slug=None):
 
 
 def search(request):
-    """Бюджет проверяется до передачи в запрос, включая NaN и Infinity."""
-    raw = request.GET.get("max_price", "")
+    """Подбор по бюджету: GET-данные проверяет Django Form."""
+    form = BudgetForm(request.GET if request.GET else None)
     items = Purchase.objects.none()
-    error = None
-    if raw:
-        try:
-            limit = Decimal(raw)
-            if not limit.is_finite() or limit < 0 or limit > 9999999999:
-                raise ValueError
+    if form.is_bound and form.is_valid():
+        limit = form.cleaned_data["max_price"]
+        if limit is not None:
             items = Purchase.objects.filter(price__lte=limit).order_by(
                 "price", "product", "pk",
             )
-        except (InvalidOperation, ValueError):
-            error = "Введите конечную неотрицательную цену до 9 999 999 999."
     return render(request, "purchases/purchase_search.html", {
-        "purchases": items, "max_price": raw, "error": error,
+        "purchases": items, "filter_form": form,
+        "max_price": request.GET.get("max_price", ""),
+        "error": form.errors.as_text() if form.is_bound else None,
     })
 
 
 def add_purchase(request):
-    """Существующая форма добавления сохраняет проверенную модель ORM."""
-    form = PurchaseForm(request.POST or None)
-    error = None
+    """Создать покупку с необязательным изображением."""
+    return _purchase_form(request)
+
+
+def edit_purchase(request, purchase_id):
+    """Отредактировать существующий экземпляр через ModelForm.instance."""
+    purchase = get_object_or_404(Purchase, pk=purchase_id)
+    return _purchase_form(request, purchase)
+
+
+def _purchase_form(request, purchase=None):
+    """Сохранить только валидный POST и выполнить redirect после записи."""
+    form = PurchaseForm(
+        request.POST if request.method == "POST" else None,
+        request.FILES if request.method == "POST" else None,
+        instance=purchase,
+    )
     if request.method == "POST" and form.is_valid():
         try:
             with transaction.atomic():
-                form.save()
-            return redirect("purchases:list")
+                obj = form.save()
+            messages.success(request, "Покупка сохранена.")
+            return redirect(obj.get_absolute_url())
         except DatabaseError:
-            error = "Не удалось сохранить покупку. Повторите попытку позже."
-    elif request.method == "POST":
-        error = " ".join(str(e) for errors in form.errors.values()
-                         for e in errors)
+            form.add_error(None, "Не удалось сохранить покупку. "
+                           "Повторите попытку позже.")
     return render(request, "purchases/purchase_add.html", {
-        "error": error, "form": request.POST,
+        "form": form, "purchase": purchase,
     })

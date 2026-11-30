@@ -6,25 +6,20 @@
     <h1>Участия в покупках</h1>
     <p>Всего участий: {{ page_obj.paginator.count }}</p>
 
-    <form method="get" class="row g-2 mb-3">
-        <div class="col"><input class="form-control" name="q" value="{{ query }}" placeholder="Товар, имя или email" aria-label="Поиск"></div>
-        <div class="col-auto"><select class="form-select" name="status" aria-label="Статус">
-            <option value="">Все статусы</option>
-            <option value="active" {% if status == 'active' %}selected{% endif %}>Активные</option>
-            <option value="cancelled" {% if status == 'cancelled' %}selected{% endif %}>Отменённые</option>
-            <option value="completed" {% if status == 'completed' %}selected{% endif %}>Завершённые</option>
-        </select></div>
-        <div class="col-auto"><select class="form-select" name="purchase" aria-label="Покупка">
-            <option value="">Все покупки</option>
-            {% for item in purchase_options %}<option value="{{ item.id }}" {% if request.GET.purchase == item.id|stringformat:'s' %}selected{% endif %}>{{ item.product }}</option>{% endfor %}
-        </select></div>
-        <div class="col-auto"><select class="form-select" name="sort" aria-label="Сортировка">
-            <option value="id" {% if sort == 'id' %}selected{% endif %}>Сначала ранние</option>
-            <option value="-id" {% if sort == '-id' %}selected{% endif %}>Сначала новые</option>
-            <option value="product" {% if sort == 'product' %}selected{% endif %}>По товару</option>
-            <option value="user" {% if sort == 'user' %}selected{% endif %}>По участнику</option>
-        </select></div>
-        <div class="col-auto"><button class="btn btn-primary">Применить</button></div>
+    <a class="btn btn-primary mb-3" href="{% url 'participations:add' %}">Добавить участие</a>
+    <form method="get" class="row g-3 mb-4" novalidate>
+        <div class="col-12">{% if filter_form.non_field_errors %}{{ filter_form.non_field_errors }}{% endif %}</div>
+        {% for field in filter_form %}
+            <div class="col-md-4">
+                {{ field.label_tag }} {{ field }}
+                {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                {% if field.errors %}<div class="text-danger" role="alert">{{ field.errors }}</div>{% endif %}
+            </div>
+        {% endfor %}
+        <div class="col-12">
+            <button class="btn btn-primary">Применить</button>
+            <a class="btn btn-outline-secondary" href="{% url 'participations:list' %}">Сбросить фильтры</a>
+        </div>
     </form>
     <ul class="list-group">
         {% for participation in participations %}
@@ -33,7 +28,16 @@
                     {{ participation.user_name }} —
                     {{ participation.product }}
                 </a>
-                {% include "participations/includes/participation_status.html" %}
+                <div class="d-flex gap-2 align-items-center">
+                    {% include "participations/includes/participation_status.html" %}
+                    <a class="btn btn-sm btn-outline-primary" href="{% url 'participations:edit' participation.pk %}">Редактировать</a>
+                    {% if participation.status == 'active' %}
+                        <form method="post" action="{% url 'participations:cancel' participation.pk %}">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Отменить</button>
+                        </form>
+                    {% endif %}
+                </div>
             </li>
         {% empty %}
             <li class="list-group-item">Участия не найдены.</li>

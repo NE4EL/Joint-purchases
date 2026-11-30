@@ -34,6 +34,15 @@
         <p>Участие с указанным идентификатором отсутствует.</p>
     {% endif %}
 
+    {% if participation %}
+        <a href="{% url 'participations:edit' participation.pk %}" class="btn btn-primary mt-3">Редактировать</a>
+        {% if participation.status == 'active' %}
+            <form method="post" action="{% url 'participations:cancel' participation.pk %}" class="mt-3">
+                {% csrf_token %}
+                <button class="btn btn-outline-danger" type="submit">Отменить участие</button>
+            </form>
+        {% endif %}
+    {% endif %}
     <a
         href="{% url 'participations:list' %}"
         class="btn btn-outline-secondary mt-3"

@@ -44,8 +44,8 @@ class Participation(models.Model):
     )
 
     quantity234 = models.PositiveIntegerField(
-            "Количество", default=1,
-        )
+        "Количество", default=1,
+    )
 
     objects = ParticipationQuerySet.as_manager()
 

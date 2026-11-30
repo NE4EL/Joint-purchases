@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.utils.text import slugify
 
-from django.core.validators import MinValueValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.db.models import Count, F, Q
 from django.urls import reverse
@@ -40,6 +40,10 @@ class Purchase(models.Model):
     max_participants = models.PositiveIntegerField(
         "Максимум участников", validators=[MinValueValidator(1)],
         help_text="Лимит активных участий; отменённые не учитываются.",
+    )
+    image = models.ImageField(
+        "Изображение товара", upload_to="purchases/%Y/%m/", blank=True,
+        validators=[FileExtensionValidator(["jpg", "jpeg", "png", "webp"])],
     )
     slug = models.SlugField(
         "URL-идентификатор", max_length=180, unique=True,
