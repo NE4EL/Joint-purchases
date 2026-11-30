@@ -42,6 +42,11 @@ class Participation(models.Model):
     status = models.CharField(
         "Статус", max_length=12, choices=Status.choices, default=Status.ACTIVE,
     )
+
+    quantity234 = models.PositiveIntegerField(
+            "Количество", default=1,
+        )
+
     objects = ParticipationQuerySet.as_manager()
 
     class Meta:
