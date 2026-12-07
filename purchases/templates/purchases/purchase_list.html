@@ -6,9 +6,11 @@
     <h1>Совместные покупки</h1>
     <p>Всего покупок: {{ page_obj.paginator.count }}</p>
 
+    {% if perms.purchases.add_purchase %}
     <a href="{% url 'purchases:add' %}" class="btn btn-primary mb-3">
         Добавить покупку
     </a>
+    {% endif %}
     <a href="{% url 'purchases:search' %}" class="btn btn-outline-primary mb-3">
         Подобрать по бюджету
     </a>

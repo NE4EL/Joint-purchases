@@ -38,6 +38,14 @@ class ORMTests(TestCase):
             user=cls.user,
         )
 
+    def setUp(self):
+        """После ПР14 функциональные проверки выполняет администратор."""
+        from django.contrib.auth import get_user_model
+        self.account = get_user_model().objects.create_superuser(
+            username="orm_admin",
+        )
+        self.client.force_login(self.account)
+
     def test_crud_and_money(self):
         """Проверить crud and money."""
         self.purchase.refresh_from_db()
@@ -248,6 +256,7 @@ class ORMTests(TestCase):
         from django.contrib.auth.models import Permission
 
         auth_user = get_user_model()
+        self.client.logout()
         self.assertEqual(self.client.get("/admin/").status_code, 302)
         staff = auth_user.objects.create_user(
             username="viewer", password="test-only-password", is_staff=True,

@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 
+from accounts.services import link_legacy_profile
 from homepage.models import User
 from participations.models import Participation
 from purchases.models import Purchase
@@ -65,6 +66,8 @@ class Command(BaseCommand):
                         obj.full_clean()
                         obj.save(force_insert=True)
                     self.stdout.write(f"{table}: {len(data[table])}")
+                for profile in User.objects.all():
+                    link_legacy_profile(profile)
         except (
             sqlite3.Error, ValueError, ValidationError, DatabaseError,
         ) as exc:

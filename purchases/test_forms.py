@@ -26,6 +26,11 @@ class PurchaseFormTests(TestCase):
 
     def setUp(self):
         """Подготовить минимально допустимые данные покупки."""
+        from django.contrib.auth import get_user_model
+        self.account = get_user_model().objects.create_superuser(
+            username="purchase_editor",
+        )
+        self.client.force_login(self.account)
         self.data = {"product": "  Набор   чая  ", "price": "100.01",
                      "min_participants": 1, "max_participants": 2}
 
@@ -78,6 +83,7 @@ class PurchaseFormTests(TestCase):
     def test_purchase_csrf(self):
         """Создание защищено токеном, GET-форма сама не записывает данные."""
         client = Client(enforce_csrf_checks=True)
+        client.force_login(self.account)
         self.assertEqual(client.post(
             "/purchases/add/", self.data,
         ).status_code, 403)

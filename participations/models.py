@@ -62,6 +62,7 @@ class Participation(models.Model):
         verbose_name = "Участие"
         verbose_name_plural = "Участия"
         ordering = ("pk",)
+        permissions = [("view_all_participations", "Просмотр всех участий")]
 
     def __str__(self):
         """Вернуть понятное название объекта."""

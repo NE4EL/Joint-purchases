@@ -1,6 +1,7 @@
 """Страницы закупок: только Django ORM, без прямых SQL-запросов."""
 
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
@@ -33,7 +34,12 @@ def purchase_detail(request, purchase_id=None, slug=None):
         Purchase.objects.with_participants(),
         **({"slug": slug} if slug is not None else {"pk": purchase_id}),
     )
-    members = purchase.participations.active().select_related("user")
+    members = purchase.participations.none()
+    if request.user.is_authenticated:
+        from participations.access import visible_participations
+        members = visible_participations(
+            purchase.participations.active(), request.user,
+        ).select_related("user")
     return render(request, "purchases/purchase_detail.html", {
         "purchase": purchase, "members": members,
     })
@@ -56,11 +62,15 @@ def search(request):
     })
 
 
+@login_required
+@permission_required("purchases.add_purchase", raise_exception=True)
 def add_purchase(request):
     """Создать покупку с необязательным изображением."""
     return _purchase_form(request)
 
 
+@login_required
+@permission_required("purchases.change_purchase", raise_exception=True)
 def edit_purchase(request, purchase_id):
     """Отредактировать существующий экземпляр через ModelForm.instance."""
     purchase = get_object_or_404(Purchase, pk=purchase_id)

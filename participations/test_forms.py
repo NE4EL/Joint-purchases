@@ -28,6 +28,16 @@ class ParticipationFormTests(TestCase):
             user=cls.user, purchase=cls.full,
         )
 
+    def setUp(self):
+        """Проверять прежние формы под учётной записью менеджера."""
+        from django.contrib.auth import get_user_model
+        self.account = get_user_model().objects.create_superuser(
+            username="forms_admin",
+        )
+        self.other.account = self.account
+        self.other.save()
+        self.client.force_login(self.account)
+
     def test_typed_filters_and_invalid_values(self):
         """Очищать GET-параметры и отклонять неподходящие значения."""
         form = ParticipationFilterForm({
@@ -71,7 +81,7 @@ class ParticipationFormTests(TestCase):
         self.assertContains(response, "В покупке нет мест")
         self.assertEqual(Participation.objects.count(), 1)
         form = response.context["form"]
-        self.assertEqual(str(form["user"].value()), str(self.other.pk))
+        self.assertEqual(str(form["purchase"].value()), str(self.full.pk))
         self.assertTrue(form.is_bound)
 
     def test_edit_excludes_self_and_retains_identity(self):
@@ -81,7 +91,7 @@ class ParticipationFormTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.item.refresh_from_db()
-        self.assertEqual(self.item.user, self.other)
+        self.assertEqual(self.item.user, self.user)
         self.assertEqual(Participation.objects.count(), 1)
 
     def test_edit_conflict_and_cancelled_state(self):
@@ -106,6 +116,7 @@ class ParticipationFormTests(TestCase):
         url = f"/participations/{self.item.pk}/cancel/"
         self.assertEqual(self.client.get(url).status_code, 405)
         protected = Client(enforce_csrf_checks=True)
+        protected.force_login(self.account)
         self.assertEqual(protected.post(url).status_code, 403)
         protected.get(f"/participations/{self.item.pk}/")
         token = protected.cookies["csrftoken"].value

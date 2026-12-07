@@ -7,6 +7,7 @@ from django.urls import include, path
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("accounts/", include("accounts.urls")),
     path("", include("homepage.urls")),
     path("purchases/", include("purchases.urls")),
     path("participations/", include("participations.urls")),
@@ -21,3 +22,6 @@ if settings.DEBUG:
     urlpatterns += static(
         settings.MEDIA_URL, document_root=settings.MEDIA_ROOT,
     )
+
+handler403 = "homepage.views.permission_denied"
+handler500 = "homepage.views.server_error"

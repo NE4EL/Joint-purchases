@@ -1,6 +1,7 @@
 """Выборки, связи, статистика и пагинация средствами Django ORM."""
 
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, F, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,11 +11,12 @@ from django.views.decorators.http import require_POST
 from homepage.mixins import DataMixin
 from homepage.models import User
 from purchases.models import Purchase
+from .access import ParticipationAccessMixin, visible_participations
 from .forms import ORDERING, ParticipationFilterForm, ParticipationForm
 from .models import Participation
 
 
-class ParticipationListView(DataMixin, ListView):
+class ParticipationListView(ParticipationAccessMixin, DataMixin, ListView):
     """Список с формой GET-фильтрации и встроенной пагинацией ListView."""
 
     model = Participation
@@ -24,9 +26,10 @@ class ParticipationListView(DataMixin, ListView):
 
     def get_queryset(self):
         """Применить только проверенные фильтры к исходной выборке."""
-        items = Participation.objects.with_related()
+        items = super().get_queryset().with_related()
         self.filter_form = ParticipationFilterForm(
             self.request.GET if self.request.GET else None,
+            actor=self.request.user,
         )
         ordering = ORDERING["id"]
         if self.filter_form.is_bound:
@@ -52,7 +55,7 @@ class ParticipationListView(DataMixin, ListView):
         return context
 
 
-class ParticipationDetailView(DataMixin, DetailView):
+class ParticipationDetailView(ParticipationAccessMixin, DataMixin, DetailView):
     """Карточка участия, JOIN связанных объектов и стандартный 404."""
 
     queryset = Participation.objects.with_related()
@@ -62,26 +65,40 @@ class ParticipationDetailView(DataMixin, DetailView):
     title = "Карточка участия"
 
 
+@login_required
 def statistics(request):
     """Нулевые покупки, статусы, цены, набор минимума и активность людей."""
     purchases = Purchase.objects.with_participants()
-    return render(request, "participations/statistics.html", {
-        "statistics": purchases.order_by("-participants_count", "pk"),
-        "prices": Purchase.objects.aggregate(
-            minimum=Min("price"), average=Avg("price"), maximum=Max("price"),
-        ),
-        "statuses": Participation.objects.values("status").annotate(
-            total=Count("pk"),
-        ).order_by("status"),
-        "reached": purchases.filter(
-            participants_count__gte=F("min_participants"),
-        ).count(),
-        "empty": purchases.filter(participants_count=0).count(),
-        "available": Purchase.objects.available().count(),
-        "active_users": User.objects.filter(
-            participations__status="active",
-        ).distinct().count(),
-    })
+    personal = visible_participations(
+        Participation.objects.all(), request.user,
+    )
+    return render(
+        request,
+        "participations/statistics.html",
+        {
+            "statistics": purchases.order_by("-participants_count", "pk"),
+            "prices": Purchase.objects.aggregate(
+                minimum=Min("price"),
+                average=Avg("price"),
+                maximum=Max("price"),
+            ),
+            "statuses": personal.values("status")
+            .annotate(
+                total=Count("pk"),
+            )
+            .order_by("status"),
+            "reached": purchases.filter(
+                participants_count__gte=F("min_participants"),
+            ).count(),
+            "empty": purchases.filter(participants_count=0).count(),
+            "available": Purchase.objects.available().count(),
+            "active_users": User.objects.filter(
+                participations__status="active",
+            )
+            .distinct()
+            .count(),
+        },
+    )
 
 
 class ParticipationFormMixin(DataMixin):
@@ -93,20 +110,31 @@ class ParticipationFormMixin(DataMixin):
     pk_url_kwarg = "participation_id"
     context_object_name = "participation"
 
+    def get_form_kwargs(self):
+        """Назначить профиль и владельца на сервере до валидации модели."""
+        kwargs = super().get_form_kwargs()
+        if kwargs.get("instance") is None:
+            actor = self.request.user
+            kwargs["instance"] = Participation(created_by=actor)
+        return kwargs
+
     def post(self, request, *args, **kwargs):
         """Проверять доступность и сохранять в одной транзакции."""
         try:
             with transaction.atomic():
                 raw = request.POST.get("purchase", "")
                 if raw.isdecimal() and len(raw) < 19:
-                    list(Purchase.objects.select_for_update().filter(
-                        pk=int(raw),
-                    ))
+                    list(
+                        Purchase.objects.select_for_update().filter(
+                            pk=int(raw),
+                        ),
+                    )
                 return super().post(request, *args, **kwargs)
         except DatabaseError:
             form = self.get_form()
-            form.add_error(None, "Не удалось сохранить участие. "
-                           "Повторите попытку позже.")
+            form.add_error(
+                None, "Не удалось сохранить участие. Повторите попытку позже.",
+            )
             return self.form_invalid(form)
 
     def form_valid(self, form):
@@ -115,30 +143,53 @@ class ParticipationFormMixin(DataMixin):
         if obj.pk:
             obj.save(update_fields=["purchase", "user"])
         else:
-            if self.request.user.is_authenticated:
-                obj.created_by = self.request.user
+            actor = self.request.user
+            obj.created_by = actor
+            obj.user, _ = User.objects.get_or_create(
+                account=actor,
+                defaults={
+                    "name": actor.name or actor.username,
+                    "email": actor.email,
+                },
+            )
             obj.save()
         self.object = obj
         messages.success(self.request, "Участие сохранено.")
         return redirect("participations:detail", obj.pk)
 
 
-class ParticipationCreateView(ParticipationFormMixin, CreateView):
+class ParticipationCreateView(
+    ParticipationAccessMixin,
+    ParticipationFormMixin,
+    CreateView,
+):
     """Создание участия через существующую ModelForm."""
 
     title = "Новое участие"
 
 
-class ParticipationUpdateView(ParticipationFormMixin, UpdateView):
+class ParticipationUpdateView(
+    ParticipationAccessMixin,
+    ParticipationFormMixin,
+    UpdateView,
+):
     """Редактирование существующего экземпляра модели."""
 
     title = "Редактирование участия"
 
 
+@login_required
 @require_POST
 def cancel_participation(request, participation_id):
     """Отменять только активное участие и только через защищённый POST."""
-    item = get_object_or_404(Participation, pk=participation_id)
+    item = get_object_or_404(
+        visible_participations(
+            Participation.objects.all(),
+            request.user,
+            write=True,
+        ),
+        pk=participation_id,
+    )
     Participation.objects.filter(pk=item.pk).active().update(
         status=Participation.Status.CANCELLED,
     )

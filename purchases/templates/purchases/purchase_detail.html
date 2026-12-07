@@ -14,7 +14,7 @@
             <div class="card-body">
                 <h1 class="card-title">{{ purchase.product }}</h1>
                 {% if purchase.image %}<img src="{{ purchase.image.url }}" alt="{{ purchase.product }}" class="img-fluid rounded mb-3" style="max-height: 320px;">{% else %}<p class="text-muted">Изображение пока не загружено.</p>{% endif %}
-                <p><a href="{% url 'purchases:edit' purchase.pk %}" class="btn btn-outline-primary">Редактировать покупку</a></p>
+                {% if perms.purchases.change_purchase %}<p><a href="{% url 'purchases:edit' purchase.pk %}" class="btn btn-outline-primary">Редактировать покупку</a></p>{% endif %}
                 <p><a href="{% url 'participations:add' %}" class="btn btn-primary">Добавить участие</a></p>
                 <p class="card-text">
                     <strong>ID:</strong> {{ purchase.id }}

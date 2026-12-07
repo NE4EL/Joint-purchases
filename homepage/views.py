@@ -17,3 +17,14 @@ class HomeView(DataMixin, TemplateView):
 def page_not_found(request: HttpRequest, exception) -> HttpResponse:
     """Собственная страница ошибки 404."""
     return render(request, "404.html", status=404)
+
+
+def permission_denied(request, exception):
+    """Показать собственную страницу отказа в доступе."""
+    return render(request, "403.html", status=403)
+
+
+def server_error(request):
+    """Страница 500 не запрашивает БД через контекстные процессоры."""
+    from django.template.loader import get_template
+    return HttpResponse(get_template("500.html").render({}), status=500)
