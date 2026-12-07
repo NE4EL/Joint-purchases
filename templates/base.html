@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}Совместные покупки{% endblock %}</title>
+    <title>{% if title %}{{ title }}{% else %}{% block title %}Совместные покупки{% endblock %}{% endif %}</title>
     <link rel="stylesheet" href="{% static 'homepage/css/bootstrap.min.css' %}">
     <link rel="stylesheet" href="{% static 'homepage/css/style.css' %}">
 </head>

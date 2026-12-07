@@ -2,11 +2,16 @@
 
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
+from django.views.generic import TemplateView
+
+from .mixins import DataMixin
 
 
-def index(request: HttpRequest) -> HttpResponse:
-    """Главная страница приложения."""
-    return render(request, "homepage/index.html")
+class HomeView(DataMixin, TemplateView):
+    """Главная страница проекта на TemplateView."""
+
+    template_name = "homepage/index.html"
+    title = "Главная — Совместные покупки"
 
 
 def page_not_found(request: HttpRequest, exception) -> HttpResponse:

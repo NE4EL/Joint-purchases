@@ -1,5 +1,6 @@
 """Связи участников с покупками и повторно используемые выборки."""
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -41,6 +42,12 @@ class Participation(models.Model):
 
     status = models.CharField(
         "Статус", max_length=12, choices=Status.choices, default=Status.ACTIVE,
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True,
+        blank=True, related_name="created_participations",
+        verbose_name="Владелец записи",
     )
 
     quantity234 = models.PositiveIntegerField(

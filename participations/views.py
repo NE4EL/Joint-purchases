@@ -1,32 +1,41 @@
 """Выборки, связи, статистика и пагинация средствами Django ORM."""
 
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, F, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 from django.views.decorators.http import require_POST
 
+from homepage.mixins import DataMixin
 from homepage.models import User
 from purchases.models import Purchase
 from .forms import ORDERING, ParticipationFilterForm, ParticipationForm
 from .models import Participation
 
 
-def participations(request):
-    """Фильтрация, поиск по связанным полям и безопасная сортировка."""
-    items = Participation.objects.with_related()
-    form = ParticipationFilterForm(request.GET if request.GET else None)
-    ordering = ORDERING["id"]
-    if form.is_bound:
-        if form.is_valid():
-            data = form.cleaned_data
-            if data["status"]:
-                items = items.filter(status=data["status"])
-            if data["purchase"]:
-                items = items.filter(purchase=data["purchase"])
-            if data["user"]:
-                items = items.filter(user=data["user"])
+class ParticipationListView(DataMixin, ListView):
+    """Список с формой GET-фильтрации и встроенной пагинацией ListView."""
+
+    model = Participation
+    template_name = "participations/participation_list.html"
+    context_object_name = "participations"
+    title = "Участия — Совместные покупки"
+
+    def get_queryset(self):
+        """Применить только проверенные фильтры к исходной выборке."""
+        items = Participation.objects.with_related()
+        self.filter_form = ParticipationFilterForm(
+            self.request.GET if self.request.GET else None,
+        )
+        ordering = ORDERING["id"]
+        if self.filter_form.is_bound:
+            if not self.filter_form.is_valid():
+                return items.none()
+            data = self.filter_form.cleaned_data
+            for field in ("status", "purchase", "user"):
+                if data[field]:
+                    items = items.filter(**{field: data[field]})
             if data["q"]:
                 items = items.filter(
                     Q(purchase__product__icontains=data["q"])
@@ -34,24 +43,23 @@ def participations(request):
                     | Q(user__email__icontains=data["q"]),
                 )
             ordering = ORDERING[data["sort"] or "id"]
-        else:
-            items = items.none()
-    page = Paginator(items.order_by(*ordering), 10).get_page(
-        request.GET.get("page"),
-    )
-    return render(request, "participations/participation_list.html", {
-        "participations": page, "page_obj": page, "filter_form": form,
-    })
+        return items.order_by(*ordering)
+
+    def get_context_data(self, **kwargs):
+        """Добавить форму, не теряя page_obj и paginator ListView."""
+        context = super().get_context_data(**kwargs)
+        context["filter_form"] = self.filter_form
+        return context
 
 
-def participation_detail(request, participation_id):
-    """Отсутствующее участие возвращает HTTP 404."""
-    item = get_object_or_404(
-        Participation.objects.with_related(), pk=participation_id,
-    )
-    return render(request, "participations/participation_detail.html", {
-        "participation": item,
-    })
+class ParticipationDetailView(DataMixin, DetailView):
+    """Карточка участия, JOIN связанных объектов и стандартный 404."""
+
+    queryset = Participation.objects.with_related()
+    pk_url_kwarg = "participation_id"
+    context_object_name = "participation"
+    template_name = "participations/participation_detail.html"
+    title = "Карточка участия"
 
 
 def statistics(request):
@@ -76,48 +84,55 @@ def statistics(request):
     })
 
 
-def add_participation(request):
-    """Создать активное участие с проверкой доступного места."""
-    return _participation_form(request)
+class ParticipationFormMixin(DataMixin):
+    """Общая форма и транзакция создания и редактирования."""
 
+    model = Participation
+    form_class = ParticipationForm
+    template_name = "participations/participation_form.html"
+    pk_url_kwarg = "participation_id"
+    context_object_name = "participation"
 
-def edit_participation(request, participation_id):
-    """Сохранить статус и не считать запись конфликтующей с собой."""
-    item = get_object_or_404(Participation, pk=participation_id)
-    return _participation_form(request, item)
-
-
-def _participation_form(request, item=None):
-    """Валидировать ModelForm и сохранять внутри одной транзакции."""
-    form = ParticipationForm(
-        request.POST if request.method == "POST" else None, instance=item,
-    )
-    if request.method == "POST":
+    def post(self, request, *args, **kwargs):
+        """Проверять доступность и сохранять в одной транзакции."""
         try:
             with transaction.atomic():
-                # Блокировка покупок поддерживающими её СУБД.
-                # SQLite сериализует записи; отказ записи обрабатывается ниже.
                 raw = request.POST.get("purchase", "")
-                ids = [item.purchase_id] if item else []
                 if raw.isdecimal() and len(raw) < 19:
-                    ids.append(int(raw))
-                list(Purchase.objects.select_for_update().filter(
-                    pk__in=ids,
-                ).order_by("pk"))
-                if form.is_valid():
-                    obj = form.save(commit=False)
-                    if item:
-                        obj.save(update_fields=["purchase", "user"])
-                    else:
-                        obj.save()
-                    messages.success(request, "Участие сохранено.")
-                    return redirect("participations:detail", obj.pk)
+                    list(Purchase.objects.select_for_update().filter(
+                        pk=int(raw),
+                    ))
+                return super().post(request, *args, **kwargs)
         except DatabaseError:
+            form = self.get_form()
             form.add_error(None, "Не удалось сохранить участие. "
                            "Повторите попытку позже.")
-    return render(request, "participations/participation_form.html", {
-        "form": form, "participation": item,
-    })
+            return self.form_invalid(form)
+
+    def form_valid(self, form):
+        """Не менять статус при редактировании, выполнить PRG."""
+        obj = form.save(commit=False)
+        if obj.pk:
+            obj.save(update_fields=["purchase", "user"])
+        else:
+            if self.request.user.is_authenticated:
+                obj.created_by = self.request.user
+            obj.save()
+        self.object = obj
+        messages.success(self.request, "Участие сохранено.")
+        return redirect("participations:detail", obj.pk)
+
+
+class ParticipationCreateView(ParticipationFormMixin, CreateView):
+    """Создание участия через существующую ModelForm."""
+
+    title = "Новое участие"
+
+
+class ParticipationUpdateView(ParticipationFormMixin, UpdateView):
+    """Редактирование существующего экземпляра модели."""
+
+    title = "Редактирование участия"
 
 
 @require_POST
