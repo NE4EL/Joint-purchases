@@ -101,10 +101,12 @@ class AccountTests(TestCase):
         )
         self.assertRedirects(response, "/participations/")
         self.assertEqual(
-            int(self.client.session["_auth_user_id"]), self.owner.pk,
+            int(self.client.session["_auth_user_id"]),
+            self.owner.pk,
         )
         self.assertEqual(
-            self.client.get("/accounts/logout/").status_code, 405,
+            self.client.get("/accounts/logout/").status_code,
+            405,
         )
         self.client.post("/accounts/logout/")
         self.assertNotIn("_auth_user_id", self.client.session)
@@ -112,7 +114,8 @@ class AccountTests(TestCase):
     def test_profile_owner_only_and_sync(self):
         """Нельзя читать или менять чужой профиль либо повысить свои права."""
         self.assertEqual(
-            self.client.get("/accounts/profile/").status_code, 302,
+            self.client.get("/accounts/profile/").status_code,
+            302,
         )
         self.client.force_login(self.owner)
         for suffix in ("", "edit/"):
@@ -176,7 +179,8 @@ class AccountTests(TestCase):
         self.assertRedirects(response, "/accounts/password/reset/done/")
         self.assertEqual(len(mail.outbox), 1)
         path = re.search(
-            r"https?://[^/]+(/\S+)", mail.outbox[0].body,
+            r"https?://[^/]+(/\S+)",
+            mail.outbox[0].body,
         ).group(1)
         response = self.client.get(path)
         self.assertEqual(response.status_code, 302)
@@ -189,12 +193,14 @@ class AccountTests(TestCase):
             },
         )
         self.assertRedirects(
-            response, "/accounts/password/reset/complete/",
+            response,
+            "/accounts/password/reset/complete/",
         )
         self.owner.refresh_from_db()
         self.assertTrue(self.owner.check_password("Reset-flow_2026!"))
         self.assertContains(
-            self.client.get(path), "Ссылка недействительна",
+            self.client.get(path),
+            "Ссылка недействительна",
         )
 
     @override_settings(
@@ -210,3 +216,28 @@ class AccountTests(TestCase):
         )
         self.assertRedirects(response, "/accounts/password/reset/done/")
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_file_email_backend(self):
+        """Сохранять письмо локально без отправки в сеть."""
+        import email
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            with override_settings(
+                EMAIL_BACKEND=(
+                    "django.core.mail.backends.filebased.EmailBackend"
+                ),
+                EMAIL_FILE_PATH=directory,
+            ):
+                self.client.post(
+                    "/accounts/password/reset/",
+                    {
+                        "email": self.owner.email,
+                    },
+                )
+            files = list(Path(directory).glob("*.log"))
+            self.assertEqual(len(files), 1)
+            message = email.message_from_bytes(files[0].read_bytes())
+            body = message.get_payload(decode=True).decode("utf-8")
+            self.assertIn("/accounts/password/reset/", body)

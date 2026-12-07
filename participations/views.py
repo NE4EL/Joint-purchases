@@ -111,7 +111,7 @@ class ParticipationFormMixin(DataMixin):
     context_object_name = "participation"
 
     def get_form_kwargs(self):
-        """Назначить профиль и владельца на сервере до валидации модели."""
+        """Назначить владельца на сервере до валидации модели."""
         kwargs = super().get_form_kwargs()
         if kwargs.get("instance") is None:
             actor = self.request.user
